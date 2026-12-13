@@ -20,6 +20,24 @@ puts it on the right of the bar (`--no-bar` copies it but leaves your bar layout
 restarts the Omarchy shell (`omarchy-restart-shell`, about a second), because the shell's live
 reload can keep running the old widget code.
 
+## Omarchy updates
+
+`holt install` adds two Omarchy hooks, `~/.config/omarchy/hooks/post-update.d/50-holt-bar` and
+`post-boot.d/50-holt-bar`. They run `holt bar check`:
+
+- after every `omarchy update`, once its migrations have run and the shell has restarted;
+- at login, only when Omarchy's version changed since the last good check (so an update done with
+  plain `pacman -Syu` is checked too). This costs nothing otherwise.
+
+The check keeps the widget copy in step with your holt, puts the widget back on the bar if an
+update's migration or `omarchy bar reset` dropped it (in the same spot, after the same neighbour),
+and renders it on the new shell. If an update renamed a part of the shell the widget is built from,
+you get a notification (click it for details) instead of an icon that silently disappears.
+`git pull && holt install` then picks up a fixed widget. `holt doctor` shows the last check.
+
+To keep the widget off the bar for good, use `holt bar off` (`holt bar on` puts it back). Removing it
+by hand only lasts until the next Omarchy version.
+
 ## The bar widget (holt.bar): HoltBar for Linux
 
 | The bar shows | Means |
@@ -37,7 +55,8 @@ reload can keep running the old widget code.
     latest action.
   - **Sessions**: the agent sessions you run yourself (Claude Code today), working or idle, and in
     which folder. Antigravity and Codex sessions you open by hand are not tracked yet.
-  - **Accounts**: role, default, email, and 5-hour and weekly meters (amber at `warn_amber`, red at
+  - **Accounts**: 5-hour and weekly meters beside the name, with role, default and email on the
+    line below (amber at `warn_amber`, red at
     `warn_red`).
   - **Machines**: shown when there is more than one, or one is unreachable.
   - **Dashboard** and **Refresh** buttons at the bottom.

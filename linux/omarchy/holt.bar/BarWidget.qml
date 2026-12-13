@@ -508,64 +508,68 @@ Panel {
             }
             Repeater {
               model: root.accounts
-              Item {
+              // Name and meters on the first line; role, default and email on a line of their own
+              // under them, the panel's full width, so a long email isn't cut off by the meters.
+              Column {
                 id: acctRow
                 required property var modelData
                 readonly property bool out: modelData.signed_in === false
                 readonly property bool noUsage: modelData.five_hour === null && modelData.seven_day === null
                 width: parent.width
-                implicitHeight: Math.max(acctName.implicitHeight, meters.implicitHeight)
+                spacing: Style.space(1)
 
-                Column {
-                  id: acctName
-                  anchors.left: parent.left
-                  anchors.right: meters.left
-                  anchors.rightMargin: Style.space(10)
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.space(1)
+                Item {
+                  width: parent.width
+                  implicitHeight: Math.max(acctName.implicitHeight, meters.implicitHeight)
+
                   Label {
-                    width: parent.width
+                    id: acctName
+                    anchors.left: parent.left
+                    anchors.right: meters.left
+                    anchors.rightMargin: Style.space(10)
+                    anchors.verticalCenter: parent.verticalCenter
                     text: root.clean(acctRow.modelData.account)
                     font.bold: acctRow.modelData.default === true
                     color: acctRow.modelData.level === "limit" ? Commons.Color.urgent : root.foreground
                   }
-                  Meta {
-                    width: parent.width
-                    text: [acctRow.modelData.role === "both" ? "" : root.clean(acctRow.modelData.role),
-                           acctRow.modelData.default === true ? strings.t("default") : "",
-                           root.clean(acctRow.modelData.email)].filter(s => s !== "").join(" · ")
-                    visible: text !== ""
-                  }
-                }
 
-                Row {
-                  id: meters
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.space(6)
-                  Meta {
-                    visible: acctRow.out || acctRow.noUsage
-                    text: acctRow.out ? strings.t("signedOut") : strings.t("unknown")
-                    color: acctRow.out ? Commons.Color.urgent : root.dim
-                    font.pixelSize: Style.font.bodySmall
-                  }
-                  Repeater {
-                    model: acctRow.out || acctRow.noUsage ? [] : [["5h", acctRow.modelData.five_hour], ["7d", acctRow.modelData.seven_day]]
-                    Row {
-                      required property var modelData
-                      spacing: Style.space(4)
-                      Meta { text: modelData[0]; anchors.verticalCenter: parent.verticalCenter }
-                      Meter { value: modelData[1]; anchors.verticalCenter: parent.verticalCenter }
-                      Label {
-                        width: Style.space(38)
-                        text: root.pct(modelData[1])
-                        color: root.levelColor(modelData[1])
-                        font.pixelSize: Style.font.bodySmall
-                        horizontalAlignment: Text.AlignRight
-                        anchors.verticalCenter: parent.verticalCenter
+                  Row {
+                    id: meters
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.space(6)
+                    Meta {
+                      visible: acctRow.out || acctRow.noUsage
+                      text: acctRow.out ? strings.t("signedOut") : strings.t("unknown")
+                      color: acctRow.out ? Commons.Color.urgent : root.dim
+                      font.pixelSize: Style.font.bodySmall
+                    }
+                    Repeater {
+                      model: acctRow.out || acctRow.noUsage ? [] : [["5h", acctRow.modelData.five_hour], ["7d", acctRow.modelData.seven_day]]
+                      Row {
+                        required property var modelData
+                        spacing: Style.space(4)
+                        Meta { text: modelData[0]; anchors.verticalCenter: parent.verticalCenter }
+                        Meter { value: modelData[1]; anchors.verticalCenter: parent.verticalCenter }
+                        Label {
+                          width: Style.space(38)
+                          text: root.pct(modelData[1])
+                          color: root.levelColor(modelData[1])
+                          font.pixelSize: Style.font.bodySmall
+                          horizontalAlignment: Text.AlignRight
+                          anchors.verticalCenter: parent.verticalCenter
+                        }
                       }
                     }
                   }
+                }
+
+                Meta {
+                  width: parent.width
+                  text: [acctRow.modelData.role === "both" ? "" : root.clean(acctRow.modelData.role),
+                         acctRow.modelData.default === true ? strings.t("default") : "",
+                         root.clean(acctRow.modelData.email)].filter(s => s !== "").join(" · ")
+                  visible: text !== ""
                 }
               }
             }

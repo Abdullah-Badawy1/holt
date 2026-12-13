@@ -19,8 +19,9 @@
 #   Machines    holt machines       holt machine add NAME SSH_HOST [--slots N] [--roles R] [--tmux S]
 #               holt machine install NAME         holt machine set NAME slots|roles|tmux|host VALUE
 #   Overview    holt dash [--json]     (everything at a glance; the menu-bar app reads --json)
-#   Setup       holt init     holt install [--no-plugin] [--statusline]   holt doctor     holt route [KIND]
+#   Setup       holt init     holt install [--no-plugin] [--statusline] [--no-bar]   holt doctor     holt route [KIND]
 #               holt config [--json] | get KEY | set KEY VALUE | unset KEY
+#   Omarchy     holt bar check [--notify]   holt bar on|off   (the bar widget; checked after every omarchy update)
 #   Status line holt statusline   (Claude Code's status line: account + usage; holt install --statusline)
 #   In workers  holt report done|blocked|question "text"
 #
@@ -68,9 +69,10 @@ case $cmd in
   statusline) cmd_statusline "$@" ;;
   init) cmd_init "$@" ;;
   install) cmd_install "$@" ;;
+  bar) cmd_bar "$@" ;;
   doctor) cmd_doctor "$@" ;;
   hook) cmd_hook "$@" ;;
   version | --version | -V) echo "holt $HOLT_VERSION" ;;
-  help | -h | --help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' ;;
+  help | -h | --help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) holt_die "unknown command '$cmd' (holt help)" ;;
 esac

@@ -175,7 +175,7 @@ the lead, give it the same request along with the skill file (see *Pick your orc
 ## Tests
 
 ```bash
-tests/test-holt          # 79 end-to-end checks with stub CLIs and a fake ssh: no quota used
+tests/test-holt          # 151 end-to-end checks with stub CLIs and a fake ssh: no quota used
 tests/demo /tmp/holt-demo   # a throwaway holt world to try commands or HoltBar in
 ```
 

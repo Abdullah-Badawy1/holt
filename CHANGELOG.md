@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Omarchy: the bar widget survives Omarchy updates. `holt install` adds `post-update` and
+  `post-boot` hooks that run the new `holt bar check`: it keeps the widget copy current, puts it
+  back on the bar in its old spot if an update or `omarchy bar reset` dropped it, renders it on the
+  new shell and notifies you if the new Omarchy can't load it. `holt bar off|on` keeps it off the
+  bar (or puts it back); `omarchy_bar` in `holt config`. `holt doctor` shows the hooks and last check.
+- Omarchy: the panel shows each account's role, default and email on a line of its own, so long
+  emails are no longer cut off by the meters.
+- Fix: `holt dash` columns shifted by one for accounts with no usage yet (`?`).
 - HoltBar does the work too, not just shows it. It has five tabs: **Now** (answer a worker's
   question, ask for changes, merge, stop, clean or discard, start a task again on another account),
   **Accounts** (add accounts, set roles, set the default worker and per-account limits, refresh

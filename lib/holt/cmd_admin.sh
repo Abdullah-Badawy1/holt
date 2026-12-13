@@ -90,32 +90,212 @@ cmd_install() {
 # (seen on Omarchy 3.x: the panel kept its old look until the shell restarted), so when `holt install`
 # replaces a changed widget it restarts the shell, which takes a second (run it after `git pull`).
 OMARCHY_PLUGIN_ID=holt.bar
+OMARCHY_HOOK_NAME=50-holt-bar
+omarchy_bar_src() { echo "$HOLT_HOME/linux/omarchy/$OMARCHY_PLUGIN_ID"; }
+omarchy_bar_dst() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$OMARCHY_PLUGIN_ID"; }
+omarchy_shell_json() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"; }
+omarchy_hooks_dir() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks"; }
+
 install_omarchy_bar() { # nobar
-  local src="$HOLT_HOME/linux/omarchy/$OMARCHY_PLUGIN_ID" dst="$HOME/.config/omarchy/plugins/$OMARCHY_PLUGIN_ID"
-  local updated=0
-  [ -d "$src" ] || return 0
+  [ -d "$(omarchy_bar_src)" ] || return 0
+  omarchy_bar_sync || return 0
+  omarchy_bar_hooks
+  if [ "$1" = 1 ]; then
+    holt_cfg_set omarchy_bar off
+    echo "  put it on the bar with:  holt bar on   (Omarchy updates leave the bar alone while omarchy_bar = off)"
+    return 0
+  fi
+  [ "$(holt_cfg omarchy_bar)" = off ] && holt_cfg_unset omarchy_bar
+  omarchy_bar_place
+}
+
+# Copy the widget when it differs from this holt's. Restarts a running shell when it replaced an
+# older copy, so the new code loads. Returns 1 when the folder belongs to something else.
+omarchy_bar_sync() {
+  local src dst updated=0
+  src=$(omarchy_bar_src); dst=$(omarchy_bar_dst)
   mkdir -p "${dst%/*}"
   if [ -L "$dst" ]; then rm -f "$dst"   # an older holt linked it
   elif [ -e "$dst" ] && ! jq -e --arg id "$OMARCHY_PLUGIN_ID" '.id == $id' "$dst/manifest.json" >/dev/null 2>&1; then
-    holt_warn "$dst exists and is not holt's plugin: left alone"; return 0
+    holt_warn "$dst exists and is not holt's plugin: left alone"; return 1
   fi
-  if diff -rq "$src" "$dst" >/dev/null 2>&1; then echo "  Omarchy bar widget: $dst up to date"
-  else
-    [ -d "$dst" ] && updated=1
-    rm -rf "$dst" && mkdir -p "$dst" && cp -R "$src/." "$dst/" && echo "  Omarchy bar widget: installed $dst"
-    if [ "$updated" = 1 ] && command -v omarchy-restart-shell >/dev/null && omarchy-shell shell ping >/dev/null 2>&1; then
-      omarchy-restart-shell >/dev/null 2>&1 && echo "  Omarchy bar widget: restarted the shell so the new widget loads"
-    fi
+  if diff -rq "$src" "$dst" >/dev/null 2>&1; then echo "  Omarchy bar widget: $dst up to date"; return 0; fi
+  [ -d "$dst" ] && updated=1
+  rm -rf "$dst" && mkdir -p "$dst" && cp -R "$src/." "$dst/" && echo "  Omarchy bar widget: installed $dst"
+  if [ "$updated" = 1 ] && command -v omarchy-restart-shell >/dev/null && omarchy-shell shell ping >/dev/null 2>&1; then
+    omarchy-restart-shell >/dev/null 2>&1 && echo "  Omarchy bar widget: restarted the shell so the new widget loads"
   fi
-  if [ "$1" = 1 ]; then echo "  put it on the bar with:  omarchy bar put $OMARCHY_PLUGIN_ID --section right"; return 0; fi
-  # `put` leaves a widget that is already on the bar where it is. A plugin linked a moment ago may
+  return 0
+}
+
+# Is holt.bar in the bar layout? (Entries are {"id": ...} objects or bare id strings.)
+omarchy_bar_present() {
+  jq -e --arg id "$OMARCHY_PLUGIN_ID" '
+    def entry_id: if type == "object" then (.id // "") elif type == "string" then . else "" end;
+    [.bar.layout[]?[]? | entry_id] | index($id) != null' "$(omarchy_shell_json)" >/dev/null 2>&1
+}
+omarchy_bar_disabled() { jq -e --arg id "$OMARCHY_PLUGIN_ID" '(.disabledPlugins // []) | index($id) != null' "$(omarchy_shell_json)" >/dev/null 2>&1; }
+# A bar from a plugin (`omarchy bar use local.neon-bar`) draws its own layout: holt stays out of it.
+omarchy_bar_custom() { jq -e '(.bar.id // "") != ""' "$(omarchy_shell_json)" >/dev/null 2>&1; }
+
+# Where the widget sits now, as "SECTION NEIGHBOUR" (the entry before it, or - when it is first).
+omarchy_bar_where() {
+  jq -r --arg id "$OMARCHY_PLUGIN_ID" '
+    def entry_id: if type == "object" then (.id // "") elif type == "string" then . else "" end;
+    first(.bar.layout | to_entries[] | select(.value | type == "array") | .key as $s | .value | map(entry_id)
+      | index($id) as $i | select($i != null) | "\($s) \(if $i > 0 then .[$i - 1] else "-" end)") // empty' \
+    "$(omarchy_shell_json)" 2>/dev/null
+}
+omarchy_bar_where_text() {
+  local w; w=$(omarchy_bar_where)
+  case $w in *" -") echo "${w% -}, first" ;; *" "*) echo "${w%% *}, after ${w#* }" ;; *) echo "${w:-?}" ;; esac
+}
+# Remember the spot so a reset or an update that drops the widget gets it back in the same place.
+omarchy_bar_remember() { local w; w=$(omarchy_bar_where); [ -n "$w" ] && printf '%s\n' "$w" >"$HOLT_STATE_DIR/omarchy-bar/placement"; }
+
+omarchy_bar_place() {
+  if omarchy_bar_disabled; then echo "  Omarchy bar widget: disabled in Omarchy's settings, left off the bar"; return 0; fi
+  if omarchy_bar_custom; then echo "  Omarchy bar widget: a custom bar is in use, layout left alone"; return 0; fi
+  local sec=right after="" w where
+  w=$(cat "$HOLT_STATE_DIR/omarchy-bar/placement" 2>/dev/null)
+  case $w in
+    left\ * | centerBegin\ * | center\ * | centerEnd\ * | right\ *) sec=${w%% *}; after=${w#* } ;;
+  esac
+  set -- --section "$sec"
+  if [ -n "$after" ] && [ "$after" != - ] && jq -e --arg n "$after" '
+      def entry_id: if type == "object" then (.id // "") elif type == "string" then . else "" end;
+      [.bar.layout[]?[]? | entry_id] | index($n) != null' "$(omarchy_shell_json)" >/dev/null 2>&1; then
+    set -- --after "$after"
+  fi
+  # `put` leaves a widget that is already on the bar where it is. A plugin copied a moment ago may
   # not be discovered yet: reload the shell's plugins and try once more.
-  if omarchy bar put "$OMARCHY_PLUGIN_ID" --section right >/dev/null 2>&1 ||
-    { omarchy-shell shell reloadPlugins >/dev/null 2>&1; sleep 2; omarchy bar put "$OMARCHY_PLUGIN_ID" --section right >/dev/null 2>&1; }; then
-    echo "  Omarchy bar widget: on the bar (click: card · right-click: refresh · middle-click: holt dash)"
+  if omarchy bar put "$OMARCHY_PLUGIN_ID" "$@" >/dev/null 2>&1 ||
+    { omarchy-shell shell reloadPlugins >/dev/null 2>&1; sleep 2; omarchy bar put "$OMARCHY_PLUGIN_ID" "$@" >/dev/null 2>&1; }; then
+    mkdir -p "$HOLT_STATE_DIR/omarchy-bar"; omarchy_bar_remember
+    echo "  Omarchy bar widget: on the bar (click: panel · right-click: refresh · middle-click: holt dash)"
   else
-    holt_warn "omarchy bar put $OMARCHY_PLUGIN_ID failed; run it yourself"
+    holt_warn "omarchy bar put $OMARCHY_PLUGIN_ID failed; run it yourself"; return 1
   fi
+}
+
+# Omarchy hooks that run `holt bar check`: after every `omarchy update`, and at login when Omarchy's
+# version changed since the last good check (which covers a plain `pacman -Syu`).
+omarchy_bar_hook_body() { # event
+  local args="--notify"
+  [ "$1" = post-boot ] && args="--notify --if-changed"
+  cat <<EOF
+#!/bin/bash
+# Written by holt install. Keeps holt's bar widget current and on the bar after Omarchy updates,
+# and checks that it still loads on the new shell (holt bar check). Remove it with: holt bar off
+holt=\$(command -v holt 2>/dev/null || echo "\$HOME/.local/bin/holt")
+[ -x "\$holt" ] || exit 0
+EOF
+  if [ "$1" = post-boot ]; then
+    echo "nohup \"\$holt\" bar check $args >/dev/null 2>&1 &"
+  else
+    echo "\"\$holt\" bar check $args || true"
+  fi
+}
+omarchy_bar_hooks() {
+  local ev f body
+  for ev in post-update post-boot; do
+    f="$(omarchy_hooks_dir)/$ev.d/$OMARCHY_HOOK_NAME"
+    body=$(omarchy_bar_hook_body "$ev")
+    [ -f "$f" ] && [ "$(cat "$f")" = "$body" ] && continue
+    mkdir -p "${f%/*}" && printf '%s\n' "$body" >"$f" && chmod +x "$f" && echo "  Omarchy $ev hook: $f"
+  done
+}
+
+# ---------- holt bar (Omarchy) ----------
+cmd_bar() {
+  local sub=${1:-check}; [ $# -gt 0 ] && shift
+  case $sub in
+    check | on | off) ;;
+    *) holt_die "holt bar [check [--notify] [--if-changed]] | on | off" ;;
+  esac
+  if ! holt_is_omarchy; then
+    [ "$sub" = check ] && [ $# -gt 0 ] && return 0   # from a hook left behind: nothing to do
+    holt_die "holt bar is for Omarchy's bar (no omarchy-shell here)"
+  fi
+  [ -d "$(omarchy_bar_src)" ] || holt_die "no widget in $(omarchy_bar_src)"
+  case $sub in
+    check) bar_check "$@" ;;
+    on) holt_cfg_unset omarchy_bar; omarchy_bar_sync && omarchy_bar_hooks && omarchy_bar_place ;;
+    off)
+      holt_cfg_set omarchy_bar off
+      local f tmp; f=$(omarchy_shell_json)
+      if omarchy_bar_present; then
+        tmp=$(mktemp "${TMPDIR:-/tmp}/holt-shell.XXXXXX")
+        # Written through, so a shell.json linked from dotfiles stays a link (as Omarchy's migrations do).
+        if jq --arg id "$OMARCHY_PLUGIN_ID" '
+            def entry_id: if type == "object" then (.id // "") elif type == "string" then . else "" end;
+            .bar.layout[]? |= (if type == "array" then [.[] | select(entry_id != $id)] else . end)' "$f" >"$tmp"; then
+          cat "$tmp" >"$f"; echo "  removed $OMARCHY_PLUGIN_ID from the bar"
+        else holt_warn "$f is not valid JSON: bar left as it is"; fi
+        rm -f "$tmp"
+      fi
+      echo "  omarchy_bar = off: Omarchy updates keep it off the bar (holt bar on puts it back)" ;;
+  esac
+}
+
+# Keep the widget working across Omarchy updates:
+#   1. the copy in ~/.config/omarchy/plugins matches this holt (replaced, shell restarted, if not);
+#   2. it is on the bar, unless omarchy_bar = off, Omarchy disabled it, or a custom bar is in use;
+#   3. it passes `omarchy plugin validate` and renders with no QML errors on the installed shell,
+#      which catches an update that renamed a part of the shell the widget is built from.
+# --if-changed skips everything when Omarchy's version and the widget are what the last good check
+# saw. --notify sends a desktop notification when something is wrong. Exit 1 when it is.
+bar_check() {
+  local notify=0 ifchanged=0
+  while [ $# -gt 0 ]; do
+    case $1 in --notify) notify=1 ;; --if-changed) ifchanged=1 ;; *) holt_die "holt bar check [--notify] [--if-changed]" ;; esac
+    shift
+  done
+  local sd="$HOLT_STATE_DIR/omarchy-bar" ver sum stamp problems="" out errs dst
+  mkdir -p "$sd"; dst=$(omarchy_bar_dst)
+  ver=$(omarchy version 2>/dev/null | head -1); ver=${ver:-unknown}
+  sum=$(cd "$(omarchy_bar_src)" && find . -type f | LC_ALL=C sort | xargs cat | cksum | cut -d' ' -f1)
+  stamp="omarchy $ver widget $sum"
+  if [ "$ifchanged" = 1 ] && [ "$(cat "$sd/stamp" 2>/dev/null)" = "$stamp" ] && diff -rq "$(omarchy_bar_src)" "$dst" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "holt bar check (Omarchy $ver)"
+  omarchy_bar_sync || problems="$dst belongs to another plugin"
+  if [ "$(holt_cfg omarchy_bar)" = off ]; then echo "  omarchy_bar = off: not on the bar (holt bar on)"
+  elif omarchy_bar_present; then echo "  Omarchy bar widget: on the bar ($(omarchy_bar_where_text))"; omarchy_bar_remember
+  else
+    echo "  Omarchy bar widget: not on the bar, putting it back"
+    omarchy_bar_place || problems="${problems:+$problems; }could not put it on the bar"
+  fi
+  if [ -z "$problems" ]; then
+    out=$(omarchy plugin validate "$dst" 2>&1) || problems="omarchy plugin validate: $(printf '%s' "$out" | grep -v '^$' | head -3 | tr '\n' ' ')"
+  fi
+  if [ -z "$problems" ]; then
+    if omarchy agent look --help >/dev/null 2>&1; then
+      out=$(omarchy agent look plugin "$dst" --out "$sd/look.png" 2>&1)
+      errs=$(printf '%s\n' "$out" | grep -vE '^(screenshot|widget):' | grep -v '^$')
+      if [ -n "$errs" ] || ! printf '%s\n' "$out" | grep -q '^screenshot:'; then
+        problems="it no longer loads on this Omarchy: $(printf '%s' "${errs:-no screenshot}" | head -3 | tr '\n' ' ')"
+      else echo "  renders on the installed shell with no QML errors"; fi
+    else echo "  (this Omarchy has no omarchy agent look: render check skipped)"; fi
+  fi
+  if [ -n "$problems" ]; then
+    printf '%s  FAIL  %s  %s\n' "$(holt_now)" "$stamp" "$problems" >"$sd/last-check"
+    echo "  ${C_RED}problem${C_0}: $problems"
+    echo "  Look for a newer holt (cd $HOLT_HOME && git pull && holt install), or see $sd/last-check"
+    if [ "$notify" = 1 ]; then
+      local title="holt's bar widget needs attention" body="Omarchy $ver: $problems — run holt bar check in a terminal."
+      if command -v omarchy-notification-send >/dev/null; then
+        omarchy-notification-send --app-name holt -u critical -g $'\xf3\xb0\x9b\xa1' "$title" "$body" \
+          --exec omarchy-launch-floating-terminal-with-presentation "$HOLT_HOME/bin/holt bar check" >/dev/null 2>&1 &
+      elif command -v notify-send >/dev/null; then notify-send -u critical "$title" "$body" >/dev/null 2>&1 &
+      fi
+    fi
+    return 1
+  fi
+  printf '%s\n' "$stamp" >"$sd/stamp"
+  printf '%s  OK    %s\n' "$(holt_now)" "$stamp" >"$sd/last-check"
+  echo "  ${C_GRN}ok${C_0}"
 }
 
 # Claude Code's status line -> `holt statusline`, in ~/.claude/settings.json (shared by every
@@ -203,12 +383,13 @@ account_set() {
 
 # ---------- config ----------
 # Defaults of the keys holt knows. Anything else may still be set; it is kept as written.
-HOLT_CFG_KEYS="default_worker claude_permission_mode agy_mode wait_interval warn_amber warn_red downgrade_5h pause_5h pause_7d no_fable_7d max_workers autocommit_vendors notify_cmd"
+HOLT_CFG_KEYS="default_worker claude_permission_mode agy_mode wait_interval warn_amber warn_red downgrade_5h pause_5h pause_7d no_fable_7d max_workers autocommit_vendors notify_cmd omarchy_bar"
 cfg_default() {
   case $1 in
     claude_permission_mode | agy_mode) echo auto ;; wait_interval) echo 20 ;;
     warn_amber) echo 50 ;; warn_red) echo 80 ;; downgrade_5h) echo 75 ;; pause_5h) echo 90 ;;
-    pause_7d) echo 95 ;; no_fable_7d) echo 80 ;; autocommit_vendors) echo codex ;; *) echo "" ;;
+    pause_7d) echo 95 ;; no_fable_7d) echo 80 ;; autocommit_vendors) echo codex ;;
+    omarchy_bar) echo on ;; *) echo "" ;;
   esac
 }
 
@@ -226,6 +407,7 @@ cfg_check() { # key value -> dies on a value holt can't use
     role) case $v in both | lead | worker | off) ;; *) holt_die "role: both, lead, worker or off" ;; esac ;;
     claude_permission_mode) case $v in auto | acceptEdits | dontAsk | bypassPermissions) ;; *) holt_die "claude_permission_mode: auto, acceptEdits, dontAsk or bypassPermissions" ;; esac ;;
     agy_mode) case $v in auto | accept-edits) ;; *) holt_die "agy_mode: auto or accept-edits" ;; esac ;;
+    omarchy_bar) case $v in on | off) ;; *) holt_die "omarchy_bar: on or off (holt bar on|off also moves the widget)" ;; esac ;;
     default_worker) [ -n "$(holt_account_line "$(holt_norm_account "$v")")" ] || holt_die "$v is not in $(holt_accounts_file)" ;;
   esac
   return 0
@@ -493,6 +675,21 @@ $(agent_call "$m" accounts 2>/dev/null | jq -c --arg m "$m" '. + {machine:$m}')"
     elif [ -L "$pd" ]; then wn "bar widget is a link, which Omarchy never reloads (holt install copies it)"
     elif diff -rq "$HOLT_HOME/linux/omarchy/$OMARCHY_PLUGIN_ID" "$pd" >/dev/null 2>&1; then ok "bar widget $OMARCHY_PLUGIN_ID matches this holt"
     else wn "bar widget $OMARCHY_PLUGIN_ID differs from this holt (holt install updates it)"; fi
+    if [ -e "$pd" ]; then
+      if [ "$(holt_cfg omarchy_bar)" = off ]; then ok "bar widget kept off the bar (omarchy_bar = off; holt bar on)"
+      elif omarchy_bar_present; then ok "bar widget is on the bar"
+      elif omarchy_bar_custom; then ok "a custom bar is in use: holt leaves its layout alone"
+      else wn "bar widget is not on the bar (holt bar on)"; fi
+      local ev hk=""
+      for ev in post-update post-boot; do [ -x "$(omarchy_hooks_dir)/$ev.d/$OMARCHY_HOOK_NAME" ] || hk="$hk $ev"; done
+      [ -z "$hk" ] && ok "Omarchy hooks re-check the widget after updates (post-update, post-boot)" ||
+        wn "Omarchy hook missing:$hk (holt install): an Omarchy update could leave the widget off the bar"
+      local lc; lc=$(cat "$HOLT_STATE_DIR/omarchy-bar/last-check" 2>/dev/null)
+      case $lc in
+        *"  OK  "*) ok "last update check: ${lc%%  OK*}, ${lc#*  OK    }" ;;
+        *"  FAIL  "*) bad "last update check failed: ${lc##*  }  (holt bar check)" ;;
+      esac
+    fi
     command -v notify-send >/dev/null || command -v omarchy-notification-send >/dev/null || wn "no notify-send: holt wait --notify stays silent"
   fi
 

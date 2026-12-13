@@ -126,7 +126,7 @@ cmd_dash() {
   esac
   local j; j=$(dash_json) || holt_die "dash failed"
   printf '%s' "$j" | jq -r --arg B "$C_B" --arg D "$C_DIM" --arg Z "$C_0" '
-    def pct: if . == null then "  ?" else (. | floor | tostring | (" " * (3 - length)) + .) + "%" end;
+    def pct: if . == null then "   ?" else (. | floor | tostring | (" " * (3 - length)) + .) + "%" end;
     "\($B)holt\($Z)  \(.summary.accounts) accounts · \(.summary.reachable)/\(.summary.machines) machines up · \(.summary.running) running · \(.summary.queued) queued · \(.summary.attention) need you",
     "",
     "\($B)Accounts\($Z)",

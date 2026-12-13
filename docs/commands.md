@@ -322,7 +322,22 @@ Links `holt` and `holt-agent` into `~/.local/bin`, runs `holt init` if needed, a
 Claude Code plugin from this repo (`holt@holt`). `--no-plugin` skips the plugin. `--statusline`
 sets Claude Code's status line to `holt statusline` (account and usage, every 30 s; a backup of
 `settings.json` goes next to it). On Omarchy it also installs the `holt.bar` widget and puts it on
-the bar; `--no-bar` installs it without changing the bar. See [linux.md](linux.md).
+the bar, plus two Omarchy hooks that run `holt bar check` after each `omarchy update` and at login;
+`--no-bar` installs it without changing the bar (and sets `omarchy_bar = off`). See [linux.md](linux.md).
+
+### `holt bar check [--notify] [--if-changed]` · `holt bar on` · `holt bar off`  (Omarchy)
+
+`check` keeps the bar widget working across Omarchy updates: it replaces the copy in
+`~/.config/omarchy/plugins/holt.bar` if it differs from this holt (and restarts the shell), puts the
+widget back on the bar if an update or `omarchy bar reset` dropped it (in the spot it had, after
+the same neighbour), and renders it on the installed shell to catch a widget the new Omarchy can't
+load. `--notify` sends a desktop notification when something is wrong; `--if-changed` does nothing
+when Omarchy's version and the widget haven't changed since the last good check. Exit 1 on a
+problem. The `post-update` and `post-boot` hooks in `~/.config/omarchy/hooks/` run it.
+
+`off` takes the widget off the bar and sets `omarchy_bar = off`, so updates leave it off; `on` puts
+it back. A widget disabled in Omarchy's settings, or a custom bar (`omarchy bar use …`), is left
+alone.
 
 ### `holt statusline`
 

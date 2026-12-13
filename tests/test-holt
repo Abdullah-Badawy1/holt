@@ -315,6 +315,47 @@ grep -qx 'omarchy-restart-shell' "$STUB_LOG" && ok "and the shell restarts so th
 out=$(holt doctor 2>&1); has "$out" "bar widget holt.bar matches this holt" && ok "doctor checks the bar widget" || no "doctor bar: $(printf '%s\n' "$out" | grep -A3 Omarchy)"
 rm -rf "$pdir"; ln -s "$root/linux/omarchy/holt.bar" "$pdir"; holt install --no-plugin >/dev/null 2>&1
 check "an old link is replaced by a copy" bash -c "[ ! -L '$pdir' ] && [ -f '$pdir/BarWidget.qml' ]"
+
+echo "== Omarchy updates: holt bar check, hooks, on/off (stub omarchy)"
+hooks="$HOME/.config/omarchy/hooks" sj="$HOME/.config/omarchy/shell.json"
+check "install adds a post-update hook" test -x "$hooks/post-update.d/50-holt-bar"
+check "and a post-boot hook" test -x "$hooks/post-boot.d/50-holt-bar"
+grep -q 'bar check --notify || true' "$hooks/post-update.d/50-holt-bar" && ok "the post-update hook runs holt bar check and never fails the update" || no "post-update hook: $(cat "$hooks/post-update.d/50-holt-bar")"
+grep -q 'bar check --notify --if-changed' "$hooks/post-boot.d/50-holt-bar" && ok "the post-boot hook only checks when something changed" || no "post-boot hook: $(cat "$hooks/post-boot.d/50-holt-bar")"
+echo '{"bar":{"layout":{"left":[{"id":"omarchy.menu"}],"right":[{"id":"omarchy.tray"},{"id":"holt.bar"},{"id":"omarchy.audio"}]}}}' >"$sj"
+out=$(holt bar check 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "right, after omarchy.tray" && has "$out" "no QML errors" && ok "bar check: on the bar, renders, says where" || no "bar check ($rc): $out"
+check "a good check is remembered" test -s "$HOME/.local/state/holt/omarchy-bar/stamp"
+# An update (or omarchy bar reset) drops the widget: the hook puts it back in the same spot.
+echo '{"bar":{"layout":{"left":[{"id":"omarchy.menu"}],"right":[{"id":"omarchy.tray"},{"id":"omarchy.audio"}]}}}' >"$sj"
+: >"$STUB_LOG"; out=$(STUB_OMARCHY_VERSION=4.1.0-1 bash "$hooks/post-update.d/50-holt-bar" 2>&1)
+[ "$(jq -c '[.bar.layout.right[].id]' "$sj")" = '["omarchy.tray","holt.bar","omarchy.audio"]' ] &&
+  ok "after an update that dropped it, the hook puts it back where it was" || no "re-place: $(cat "$sj") / $out"
+grep -qx 'omarchy bar put holt.bar --after omarchy.tray' "$STUB_LOG" && ok "with omarchy bar put --after its old neighbour" || no "put: $(cat "$STUB_LOG")"
+: >"$STUB_LOG"; out=$(STUB_OMARCHY_VERSION=4.1.0-1 holt bar check --if-changed 2>&1)
+[ -z "$out" ] && ! grep -q 'agent look' "$STUB_LOG" && ok "--if-changed does nothing when Omarchy and the widget are unchanged" || no "if-changed: $out / $(cat "$STUB_LOG")"
+: >"$STUB_LOG"; out=$(STUB_OMARCHY_VERSION=4.2.0-1 holt bar check --if-changed 2>&1)
+grep -q 'agent look plugin' "$STUB_LOG" && ok "--if-changed checks again after an Omarchy version change" || no "if-changed new version: $out"
+: >"$STUB_LOG"; out=$(STUB_OMARCHY_VERSION=4.3.0-1 STUB_LOOK_ERROR="BarWidget.qml:120: PanelHero is not a type" holt bar check --notify 2>&1); rc=$?; sleep 1
+[ "$rc" = 1 ] && has "$out" "PanelHero is not a type" && ok "a widget the new shell can't load fails the check, with the QML error" || no "broken ($rc): $out"
+grep -q '^omarchy-notification-send .*bar widget needs attention' "$STUB_LOG" && ok "and sends a notification" || no "notify: $(cat "$STUB_LOG")"
+out=$(holt doctor 2>&1); has "$out" "last update check failed" && ok "doctor shows the failed check" || no "doctor: $(printf '%s\n' "$out" | grep -A8 Omarchy)"
+out=$(STUB_OMARCHY_VERSION=4.3.0-1 STUB_LOOK_ERROR="still broken" holt bar check --if-changed 2>&1)
+has "$out" "still broken" && ok "a failed check is tried again at the next login" || no "retry: $out"
+out=$(holt bar off 2>&1)
+! jq -e '[.bar.layout[][] | .id] | index("holt.bar")' "$sj" >/dev/null && [ "$(holt config get omarchy_bar)" = off ] &&
+  ok "bar off removes it and remembers" || no "off: $out / $(cat "$sj")"
+: >"$STUB_LOG"; out=$(STUB_OMARCHY_VERSION=4.4.0-1 holt bar check 2>&1)
+grep -q 'bar put' "$STUB_LOG" && no "check put it back while off: $out" || ok "while off, updates leave it off the bar"
+out=$(holt bar on 2>&1)
+[ "$(jq -c '[.bar.layout.right[].id]' "$sj")" = '["omarchy.tray","holt.bar","omarchy.audio"]' ] && [ "$(holt config get omarchy_bar)" = on ] &&
+  ok "bar on puts it back in its old spot" || no "on: $out / $(cat "$sj")"
+echo '{"disabledPlugins":["holt.bar"],"bar":{"layout":{"right":[{"id":"omarchy.tray"}]}}}' >"$sj"; : >"$STUB_LOG"
+holt bar check >/dev/null 2>&1; grep -q 'bar put' "$STUB_LOG" && no "a disabled widget was put back" || ok "a widget disabled in Omarchy stays off the bar"
+echo '{"bar":{"id":"local.neon-bar","layout":{"right":[{"id":"omarchy.tray"}]}}}' >"$sj"; : >"$STUB_LOG"
+holt bar check >/dev/null 2>&1; grep -q 'bar put' "$STUB_LOG" && no "a custom bar's layout was changed" || ok "a custom bar is left alone"
+out=$(holt doctor 2>&1); has "$out" "hooks re-check the widget after updates" && ok "doctor checks the hooks" || no "doctor hooks: $(printf '%s\n' "$out" | grep -A8 Omarchy)"
+echo '{"bar":{"layout":{"right":[{"id":"omarchy.tray"},{"id":"holt.bar"}]}}}' >"$sj"
 check "plugin manifest is valid JSON with id holt.bar" bash -c "jq -e '.id == \"holt.bar\" and .entryPoints.barWidget == \"BarWidget.qml\"' '$root/linux/omarchy/holt.bar/manifest.json'"
 check "plugin strings are valid JSON" jq -e . "$root/linux/omarchy/holt.bar/i18n/en.json"
 id=$(printf 'STUB:done\n' | holt task new "Notify me" --brief-file -)

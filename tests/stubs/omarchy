@@ -1,7 +1,30 @@
 #!/usr/bin/env bash
 # Stub `omarchy` for holt's tests: logs the call, never touches the real bar.
+# `bar put` edits the test HOME's shell.json the way the real one does (append to a section, or
+# after a widget), so `holt bar check` can see the layout change. STUB_OMARCHY_VERSION sets
+# `omarchy version`; STUB_LOOK_ERROR makes `omarchy agent look plugin` report a QML error.
 [ -n "${STUB_LOG:-}" ] && printf 'omarchy %s\n' "$*" >>"$STUB_LOG"
+shell_json="$HOME/.config/omarchy/shell.json"
 case "$1 ${2:-}" in
-  "bar put") echo "$3 is on the bar" ;;
+  "version ") echo "${STUB_OMARCHY_VERSION:-4.0.0-1}" ;;
+  "plugin validate") echo "ok" ;;
+  "agent look")
+    [ "${3:-}" = plugin ] || exit 0
+    if [ -n "${STUB_LOOK_ERROR:-}" ]; then echo "$STUB_LOOK_ERROR"; else echo "screenshot: stub.png"; echo "widget: 36x35"; fi ;;
+  "bar put")
+    id=$3; shift 3
+    [ -s "$shell_json" ] || echo '{}' >"$shell_json"
+    jq -e --arg id "$id" '[.bar.layout[]?[]? | (.id? // .)] | index($id) != null' "$shell_json" >/dev/null && exit 0
+    sec=right after=""
+    while [ $# -gt 0 ]; do case $1 in --section) sec=$2; shift ;; --after) after=$2; shift ;; esac; shift; done
+    tmp=$(mktemp)
+    if [ -n "$after" ]; then
+      jq --arg id "$id" --arg a "$after" '.bar.layout |= map_values(if type == "array" then
+        (map(.id? // .) | index($a)) as $i | if $i == null then . else .[0:$i + 1] + [{id: $id}] + .[$i + 1:] end else . end)' "$shell_json" >"$tmp"
+    else
+      jq --arg id "$id" --arg s "$sec" '.bar.layout[$s] = ((.bar.layout[$s] // []) + [{id: $id}])' "$shell_json" >"$tmp"
+    fi
+    cat "$tmp" >"$shell_json"; rm -f "$tmp"
+    echo "$id is on the bar" ;;
 esac
 exit 0
