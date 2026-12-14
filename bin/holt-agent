@@ -344,7 +344,16 @@ cmd_exec() { # job -- cmd...
   local wt; wt=$(jget "$job" worktree)
   cd "$wt" || holt_die "worktree $wt is gone"
   apply_env "$job"
-  bash -c "$*"
+  # A done-test may write untracked files (__pycache__, coverage, reports). Those aren't the
+  # worker's, and counted as its uncommitted work they would block holt merge: remove the new
+  # ones afterwards, and only those.
+  local before rc
+  before=$(git ls-files --others --exclude-standard 2>/dev/null)
+  bash -c "$*"; rc=$?
+  git ls-files --others --exclude-standard 2>/dev/null | while IFS= read -r f; do
+    printf '%s\n' "$before" | grep -qxF -- "$f" || rm -f -- "$f"
+  done
+  return "$rc"
 }
 
 cmd_stop() {

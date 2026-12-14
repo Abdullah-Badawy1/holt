@@ -10,6 +10,9 @@
 - Omarchy: the panel shows each account's role, default and email on a line of its own, so long
   emails are no longer cut off by the meters.
 - Fix: `holt dash` columns shifted by one for accounts with no usage yet (`?`).
+- Fix: `holt merge` refused a task after `holt verify` whenever its done-test wrote untracked
+  files (`__pycache__`, reports): it counted them as the worker's uncommitted work. The done-test
+  now removes the new untracked files it wrote, and only those.
 - HoltBar does the work too, not just shows it. It has five tabs: **Now** (answer a worker's
   question, ask for changes, merge, stop, clean or discard, start a task again on another account),
   **Accounts** (add accounts, set roles, set the default worker and per-account limits, refresh

@@ -41,7 +41,7 @@ out=$(holt account add codex:main --no-login 2>&1)
 out=$(holt accounts 2>&1); has "$out" "claude:b" && ok "accounts lists claude:b" || no "accounts lists claude:b: $out"
 
 echo "== a task, start to merge"
-printf 'Add the stub file.\nSTUB:done\n' | holt task new "Add stub file" --brief-file - --owns 'stub-*' --test 'test -f stub-t01.txt' >/dev/null
+printf 'Add the stub file.\nSTUB:done\n' | holt task new "Add stub file" --brief-file - --owns 'stub-*' --test 'test -f stub-t01.txt && touch test-artifact.out' >/dev/null
 check "task t01 on the board" test -f "$board/t01.md"
 out=$(holt spawn t01 --as b 2>&1); has "$out" "t01 working" && ok "spawn t01" || no "spawn t01: $out"
 has "$(field "$board/t01.md" model)" sonnet && ok "implement routes to sonnet" || no "model: $(field "$board/t01.md" model)"
@@ -49,7 +49,8 @@ out=$(holt wait t01 --timeout 60 2>&1); has "$out" "review" && ok "wait returns 
 out=$(holt result t01 2>&1); has "$out" "REPORT t01: DONE" && ok "result shows the report" || no "result: $out"
 has "$out" "stub: t01" && ok "result shows the commit" || no "result commits: $out"
 out=$(holt verify t01 2>&1); has "$out" pass && ok "verify passes" || no "verify: $out"
-out=$(holt merge t01 2>&1); has "$out" merged && ok "merge" || no "merge: $out"
+check "verify removes the files its done-test wrote" test ! -e "$(field "$board/t01.md" worktree)/test-artifact.out"
+out=$(holt merge t01 2>&1); has "$out" merged && ok "merge after verify (the test's files don't count as uncommitted)" || no "merge: $out"
 check "merged file is in the lead's checkout" test -f "$proj/stub-t01.txt"
 wt=$(field "$board/t01.md" worktree)
 out=$(holt clean t01 2>&1); check "clean removes the worktree" test ! -d "$wt"
